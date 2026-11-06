@@ -6,6 +6,7 @@ from src.portfolio_analyzer import analyze_portfolio
 from src.ui.home import render_home
 from src.ui.sidebar import render_sidebar
 from src.ui.overview import render_overview
+from src.ui.scroll_story import enable_scroll_story
 from src.ui.monte_carlo import render_monte_carlo
 from src.ui.optimization import render_optimization
 from src.ui.rebalancing import render_rebalancing
@@ -14,6 +15,11 @@ from src.ui.downloads import render_downloads
 from src.ui.performance import render_performance
 from src.ui.styles import apply_global_styles
 from src.ui.setup import render_portfolio_setup
+from src.ui.analysis_progress import AnalysisProgress
+from src.ui.global_risk_v2 import (
+    get_global_risk_v2,
+    render_global_risk_v2,
+)
 
 st.set_page_config(
     page_title="rGraph | Portfolio Risk Analyzer",
@@ -24,11 +30,209 @@ st.set_page_config(
 
 apply_global_styles()
 
+enable_scroll_story()
+
+
+# =========================
+# EDITORIAL NAVIGATION & TRANSITIONS
+# =========================
+
+st.html(
+    r"""
+    <style>
+
+    /* ---------------------------------
+       HOME / WORKSPACE TEXT LINKS
+    --------------------------------- */
+
+    .st-key-rg_open_workspace button,
+    .st-key-rg_back_home button {
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+
+        padding: 0.55rem 0 !important;
+        min-height: auto !important;
+
+        color: #EAF2F8 !important;
+        font-size: 0.87rem !important;
+        font-weight: 650 !important;
+
+        transition:
+            color 220ms ease,
+            opacity 220ms ease !important;
+    }
+
+    .st-key-rg_open_workspace button:hover,
+    .st-key-rg_back_home button:hover {
+        background: transparent !important;
+        border: none !important;
+        color: #35C7FF !important;
+        box-shadow: none !important;
+        transform: none !important;
+    }
+
+    /* ---------------------------------
+       HISTORICAL TEXT NAVIGATION
+    --------------------------------- */
+
+    .st-key-rg_historical_section {
+        margin-top: -1.1rem;
+        margin-bottom: 1.8rem;
+    }
+
+    .st-key-rg_historical_section
+    [data-testid="stSegmentedControl"] {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+    }
+
+    .st-key-rg_historical_section
+    [data-testid="stSegmentedControl"] > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.7rem;
+        background: transparent !important;
+        border: none !important;
+    }
+
+    .st-key-rg_historical_section button {
+        position: relative;
+        width: auto !important;
+        min-height: auto !important;
+
+        padding: 0.45rem 0 0.7rem !important;
+
+        color: #8FA6BA !important;
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+
+        font-size: 0.78rem !important;
+        font-weight: 550 !important;
+
+        transform: none !important;
+
+        transition: color 180ms ease !important;
+    }
+
+    .st-key-rg_historical_section button:hover {
+        color: #EAF2F8 !important;
+        background: transparent !important;
+        transform: none !important;
+    }
+
+    .st-key-rg_historical_section button::after {
+        content: "";
+        position: absolute;
+
+        left: 0;
+        right: 0;
+        bottom: 0;
+
+        height: 1px;
+        background: #35C7FF;
+
+        transform: scaleX(0);
+        transform-origin: left;
+
+        transition: transform 220ms ease;
+    }
+
+    .st-key-rg_historical_section
+    button[aria-pressed="true"] {
+        color: #EAF2F8 !important;
+    }
+
+    .st-key-rg_historical_section
+    button[aria-pressed="true"]::after {
+        transform: scaleX(1);
+    }
+
+    /* ---------------------------------
+       CINEMATIC PAGE REVEAL
+    --------------------------------- */
+
+    @keyframes rgHomeReveal {
+        from {
+            opacity: 0;
+            transform: translateY(22px);
+            filter: blur(7px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+            filter: blur(0);
+        }
+    }
+
+    @keyframes rgWorkspaceReveal {
+        from {
+            opacity: 0;
+            transform: translateY(16px);
+            filter: blur(5px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+            filter: blur(0);
+        }
+    }
+
+    .stApp:has(.rg-hero) .block-container {
+        animation:
+            rgHomeReveal 850ms
+            cubic-bezier(0.22, 1, 0.36, 1)
+            both;
+    }
+
+    .stApp:not(:has(.rg-hero)) .block-container {
+        animation:
+            rgWorkspaceReveal 650ms
+            cubic-bezier(0.22, 1, 0.36, 1)
+            both;
+    }
+
+    /* Accessibility */
+
+    @media (prefers-reduced-motion: reduce) {
+        .stApp .block-container {
+            animation: none !important;
+        }
+
+        .st-key-rg_historical_section button {
+            transition: none !important;
+        }
+    }
+
+    </style>
+    """
+)
+
+
 if "analysis_results" not in st.session_state:
     st.session_state.analysis_results = None
 
 if "analysis_inputs" not in st.session_state:
     st.session_state.analysis_inputs = None
+
+if "global_risk_v2" not in st.session_state:
+    st.session_state.global_risk_v2 = None
+
+if "global_risk_v2_error" not in st.session_state:
+    st.session_state.global_risk_v2_error = None
+
+# =========================
+# APPLICATION NAVIGATION
+# =========================
+
+if "rg_view" not in st.session_state:
+    st.session_state["rg_view"] = "home"
 
 def build_analysis_signature(inputs):
     """
@@ -54,6 +258,7 @@ def build_analysis_signature(inputs):
         normalized_weights,
         round(float(inputs["initial_value"]), 2),
         str(inputs["start_date"]),
+        str(inputs.get("base_currency", "EUR")).upper(),
         str(inputs.get("end_date") or ""),
         str(inputs.get("forecast_mode") or ""),
         str(inputs.get("simulation_end_date") or ""),
@@ -112,10 +317,70 @@ def get_cached_analysis(
     )
 
 
+# =========================
+# ONE-PAGE EDITORIAL EXPERIENCE
+# =========================
+
+# Home: photography, glow and animated SVG.
 render_home()
 
+# =========================
+# WORKSPACE TRANSITION TARGET
+# =========================
+
+
+# =========================
+# WORKSPACE TRANSITION TARGET
+# =========================
+
+st.html(
+    """
+    <div id="rg-workspace"></div>
+
+    <section class="rg-workspace-intro">
+
+        <div class="rg-workspace-photo">
+            <img
+                src="https://images.unsplash.com/photo-1773266110858-acb9b6c43b15?auto=format&amp;fit=crop&amp;w=1400&amp;q=80"
+                alt="Financial market quotations on a screen"
+                loading="lazy"
+            >
+        </div>
+
+        <div class="rg-workspace-copy">
+
+            <h2>
+                From allocation to insight.
+            </h2>
+
+            <p>
+                Historical performance, risk simulations
+                and portfolio optimization.
+            </p>
+
+            <a
+                href="#rg-home"
+                class="rg-story-back-link"
+            >
+                &uarr; Back to Home
+            </a>
+
+        </div>
+
+    </section>
+    """
+)
+
+
+
+# =========================
+# PORTFOLIO CONFIGURATION
+# =========================
+
 sidebar_inputs = render_sidebar()
+
 initial_value = sidebar_inputs["initial_value"]
+base_currency = sidebar_inputs["base_currency"]
 start_date = sidebar_inputs["start_date"]
 end_date = sidebar_inputs["end_date"]
 benchmark_ticker = sidebar_inputs[
@@ -182,6 +447,7 @@ current_analysis_inputs = {
     "tickers": list(valid_tickers),
     "weights": dict(weights),
     "initial_value": float(initial_value),
+    "base_currency": base_currency,
     "start_date": str(start_date),
     "end_date": (
         str(end_date)
@@ -205,13 +471,15 @@ current_analysis_inputs = {
 # PORTFOLIO SETUP
 # =========================
 
-run_button = render_portfolio_setup(
-    portfolio_inputs=portfolio_inputs,
-    weight_sum=weight_sum,
-    duplicate_tickers=duplicate_tickers,
-    non_positive_weight_tickers=non_positive_weight_tickers,
-    benchmark_ticker=benchmark_ticker,
-)
+with st.container(key="rg_analysis_zone"):
+
+    run_button = render_portfolio_setup(
+        portfolio_inputs=portfolio_inputs,
+        weight_sum=weight_sum,
+        duplicate_tickers=duplicate_tickers,
+        non_positive_weight_tickers=non_positive_weight_tickers,
+        benchmark_ticker=benchmark_ticker,
+    )
 
 # =========================
 # CALCULATE NEW ANALYSIS
@@ -245,11 +513,7 @@ if run_button:
         )
 
     else:
-        analysis_status = st.status(
-            "Preparing portfolio analysis",
-            state="running",
-            expanded=False,
-        )
+        analysis_status = AnalysisProgress()
 
         def update_analysis_status(label):
             analysis_status.update(
@@ -257,6 +521,7 @@ if run_button:
                 state="running",
                 expanded=False,
             )
+
         def show_analysis_error(
             label,
             message,
@@ -312,6 +577,66 @@ if run_button:
                 ),
             )
 
+
+            # ======================================
+            # GLOBAL RISK ENGINE V2
+            # ======================================
+
+            analysis_status.update(
+                label="Computing global currency-adjusted risk",
+                state="running",
+                expanded=False,
+            )
+
+            try:
+
+                global_risk_v2 = get_global_risk_v2(
+                    tickers=tuple(valid_tickers),
+
+                    weights_items=tuple(
+                        sorted(weights.items())
+                    ),
+
+                    benchmark_ticker=benchmark_ticker,
+
+                    start_date=str(start_date),
+
+                    end_date=(
+                        str(end_date)
+                        if end_date is not None
+                        else None
+                    ),
+
+                    base_currency=base_currency,
+
+                    initial_value=float(initial_value),
+
+                    annual_risk_free_rate=float(
+                        risk_free_rate
+                    ),
+                )
+
+                global_risk_error = None
+
+            except Exception as error:
+
+                # The legacy dashboard remains available.
+                # The new model reports its own error.
+
+                global_risk_v2 = None
+
+                global_risk_error = (
+                    f"{type(error).__name__}: {error}"
+                )
+
+            st.session_state.global_risk_v2 = (
+                global_risk_v2
+            )
+
+            st.session_state.global_risk_v2_error = (
+                global_risk_error
+            )
+
             st.session_state.analysis_results = results
 
             st.session_state.analysis_inputs = {
@@ -328,20 +653,6 @@ if run_button:
                 label="Portfolio analysis complete",
                 state="complete",
                 expanded=False,
-            )
-
-            st.html(
-                """
-                <div class="rg-analysis-complete">
-                    <span class="rg-analysis-complete-dot"></span>
-
-                    <strong>Analysis complete</strong>
-
-                    <span>
-                        Dashboard updated using the latest allocation.
-                    </span>
-                </div>
-                """
             )
 
         except ValueError as error:
@@ -484,34 +795,18 @@ else:
         """
     )
 
+
 # =========================
 # DASHBOARD NAVIGATION
 # =========================
 
-st.html(
-    """
-    <div class="rg-dashboard-navigation-header">
-        <div>
-            <span>ANALYSIS WORKSPACE</span>
-            <h2>Portfolio dashboard</h2>
-        </div>
-
-        <p>
-            Explore the latest completed portfolio analysis.
-        </p>
-    </div>
-    """
-)
-
-dashboard_section = st.segmented_control(
-    "Dashboard section",
+analysis_area = st.segmented_control(
+    "Analysis area",
     options=[
         "Overview",
-        "Performance",
-        "Simulation",
+        "Historical",
+        "Forecast",
         "Allocation",
-        "Rebalancing",
-        "Market",
         "Downloads",
     ],
     default="Overview",
@@ -520,6 +815,65 @@ dashboard_section = st.segmented_control(
     width="stretch",
 )
 
+if analysis_area is None:
+    analysis_area = "Overview"
+
+
+# =========================
+# HISTORICAL SUBNAVIGATION
+# =========================
+
+if analysis_area == "Historical":
+
+    dashboard_section = st.segmented_control(
+        "Historical section",
+        options=[
+            "Overview",
+            "Performance",
+            "Global Risk",
+            "Simulation",
+            "Allocation",
+            "Rebalancing",
+            "Market",
+            "Downloads",
+        ],
+        default="Performance",
+        key="rg_historical_section",
+        label_visibility="collapsed",
+        width="stretch",
+    )
+
+    if dashboard_section is None:
+        dashboard_section = "Performance"
+
+    st.caption(
+        "Historical performance, benchmark comparison "
+        "and rebalancing backtests."
+    )
+
+
+# =========================
+# FORECAST NAVIGATION
+# =========================
+
+elif analysis_area == "Forecast":
+
+    dashboard_section = "Simulation"
+
+    st.caption(
+        "Monte Carlo scenarios based on historical "
+        "return assumptions. These are simulations, "
+        "not guaranteed future outcomes."
+    )
+
+
+# =========================
+# OTHER SECTIONS
+# =========================
+
+else:
+
+    dashboard_section = analysis_area
 
 # =========================
 # CONDITIONAL RENDERING
@@ -531,6 +885,18 @@ if dashboard_section == "Overview":
         initial_value=analyzed_initial_value,
         setup_df=analyzed_setup_df,
     )
+
+
+elif dashboard_section == "Global Risk":
+
+    render_global_risk_v2(
+        engine=st.session_state.global_risk_v2,
+
+        error=st.session_state.global_risk_v2_error,
+
+        initial_value=analyzed_initial_value,
+    )
+
 
 elif dashboard_section == "Performance":
     render_performance(
