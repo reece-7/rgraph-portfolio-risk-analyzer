@@ -7,23 +7,18 @@ from math import cos, sin, radians, isfinite
 
 import streamlit as st
 
+from src.ui import composition_diagrams as comp
+
+from src.ui.composition_diagrams import (
+    CATEGORY_PALETTE,
+)
+
 
 # ==========================================
 # VISUAL DESIGN
 # ==========================================
 
-HOLDING_COLORS = (
-    "#35C7FF",
-    "#24C8B5",
-    "#578ED9",
-    "#96ABE4",
-    "#45A8BA",
-    "#7E94CC",
-    "#68CABB",
-    "#7CA6D5",
-    "#83B6C8",
-    "#AAB9DA",
-)
+HOLDING_COLORS = CATEGORY_PALETTE
 
 CATEGORY_COLORS = (
     "#31BCEB",
@@ -67,11 +62,22 @@ DEFAULT_REFERENCE = {
 
 ASSET_MAP = {
     "stockposition": "Equities",
+    "equities": "Equities",
+
     "bondposition": "Bonds",
+    "bonds": "Bonds",
+
     "cashposition": "Cash",
+    "cash": "Cash",
+
     "preferredposition": "Equities",
+    "preferred securities": "Equities",
+
     "convertibleposition": "Bonds",
+    "convertible securities": "Bonds",
+
     "otherposition": "Other assets",
+    "other assets": "Other assets",
 }
 
 DIRECT_CLASS = {
@@ -376,7 +382,7 @@ def _asset_mix(symbol, record):
                 )
 
                 result[
-                    label or "Other assets"
+                    label or UNVERIFIED
                 ] += value
 
             missing = max(
@@ -755,78 +761,15 @@ def _treemap_layout(
         height - cut,
     )
 
-
-def build_treemap_svg(holdings):
-
-    shapes = []
-
-    for item, x, y, w, h in (
-        _treemap_layout(holdings)
-    ):
-
-        padding = 3.5
-
-        x += padding
-        y += padding
-
-        w = max(
-            0,
-            w - 2 * padding,
-        )
-
-        h = max(
-            0,
-            h - 2 * padding,
-        )
-
-        ticker = escape(
-            item["ticker"]
-        )
-
-        weight = item["weight"]
-        color = item["color"]
-
-        shapes.append(
-            f'<g><title>{ticker}: {weight:.1f}%</title>'
-            f'<rect x="{x:.2f}" y="{y:.2f}" '
-            f'width="{w:.2f}" height="{h:.2f}" '
-            f'rx="4" fill="{color}" '
-            f'fill-opacity=".9"/>'
-        )
-
-        if w >= 75 and h >= 54:
-
-            font = (
-                23 if w >= 125 else 16
-            )
-
-            shapes.append(
-                f'<text x="{x + 13:.1f}" '
-                f'y="{y + 28:.1f}" '
-                f'font-size="{font}" '
-                f'font-weight="700" '
-                f'fill="#07111F" '
-                f'font-family="Manrope,sans-serif">'
-                f'{ticker}</text>'
-                f'<text x="{x + 13:.1f}" '
-                f'y="{y + 50:.1f}" '
-                f'font-size="13" '
-                f'fill="#07111F" '
-                f'font-family="Manrope,sans-serif">'
-                f'{weight:.1f}%</text>'
-            )
-
-        shapes.append("</g>")
-
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" '
-        'viewBox="0 0 560 310" '
-        'role="img" '
-        'aria-label="Portfolio holdings allocation">'
-        + "".join(shapes)
-        + "</svg>"
+def build_treemap_svg(
+    holdings,
+    period_returns=None,
+):
+    return comp.build_treemap_svg(
+        holdings=holdings,
+        layout=_treemap_layout(holdings),
+        period_returns=period_returns,
     )
-
 
 # ==========================================
 # SUNBURST GEOMETRY
@@ -1160,9 +1103,10 @@ def render_portfolio_composition(
     configuration_is_valid,
     weight_sum=0.0,
     benchmark_ticker="SPY",
+    analysis_context=None,
 ):
-
     st.html(VISUAL_CSS)
+    st.html(comp.CSS)
 
     symbols = tuple(
         dict.fromkeys(
@@ -1181,21 +1125,12 @@ def render_portfolio_composition(
     )
 
     records = {}
-    provider_failed = False
 
     if valid and symbols:
-
         try:
-            records = _load_records(
-                symbols
-            )
-
+            records = _load_records(symbols)
         except Exception:
-            provider_failed = True
-
-    # ======================================
-    # MAIN HEADINGS
-    # ======================================
+            records = {}
 
     left_intro, right_intro = st.columns(
         [1, 1],
@@ -1203,18 +1138,16 @@ def render_portfolio_composition(
     )
 
     with left_intro:
-
         st.html(
             '<div class="rg-next-intro">'
             '<h2>Portfolio Setup</h2>'
             '<p>'
-            'Review your allocation before '
-            'running portfolio analytics.'
+            'Review allocation and historical performance.'
             '</p>'
             '<div class="rg-next-meta">'
-            f'<span>Assets '
+            f'<span>Holdings '
             f'<strong>{len(symbols)}</strong></span>'
-            f'<span>Weight '
+            f'<span>Allocated '
             f'<strong>{weight_sum * 100:.1f}%'
             '</strong></span>'
             f'<span>Benchmark '
@@ -1224,13 +1157,12 @@ def render_portfolio_composition(
         )
 
     with right_intro:
-
         st.html(
             '<div class="rg-next-intro">'
             '<h2>Portfolio Composition</h2>'
             '<p>'
-            'Explore allocation by instrument '
-            'and available exposures.'
+            'Explore the portfolio across '
+            'available classifications.'
             '</p></div>'
         )
 
@@ -1248,10 +1180,6 @@ def render_portfolio_composition(
             width="stretch",
         ) or "Holdings"
 
-    # ======================================
-    # CALCULATE VIEW
-    # ======================================
-
     (
         holdings,
         classes,
@@ -1263,15 +1191,15 @@ def render_portfolio_composition(
         view,
     )
 
-    colors = _category_palette(
+    colors = comp.outer_colors(
         totals,
         view,
-        holdings,
     )
 
-    # ======================================
-    # PLOTS
-    # ======================================
+    changes, period = comp.read_period_returns(
+        st.session_state,
+        analysis_context,
+    )
 
     left, right = st.columns(
         [1, 1],
@@ -1279,93 +1207,64 @@ def render_portfolio_composition(
     )
 
     with left:
-
         st.html(
             '<div class="rg-next-plot-head">'
             '<h3>Holdings allocation</h3>'
-            '<p>'
-            'Position sizes, proportional '
-            'to portfolio weights.'
-            '</p></div>'
+            f'<p class="rg-period">{escape(period)}</p>'
+            '</div>'
         )
 
         if valid and holdings:
+            svg = build_treemap_svg(
+                holdings,
+                changes,
+            )
 
             st.image(
-                build_treemap_svg(holdings),
+                comp.with_embedded_font(svg),
                 width="stretch",
             )
 
-        else:
-
-            st.caption(
-                "Complete a valid allocation "
-                "to display holdings."
-            )
-
     with right:
+        title = {
+            "Holdings": "Instrument weights",
+            "Sectors": "Economic sectors",
+            "Geography": "Geographic exposures",
+            "Currency": "Quotation currencies",
+        }[view]
 
         st.html(
             '<div class="rg-next-plot-head">'
             '<h3>Exposure breakdown</h3>'
-            '<p>'
-            'Asset classes and selected '
-            'portfolio classification.'
-            '</p></div>'
+            f'<p>{escape(title)}</p>'
+            '</div>'
         )
 
         if valid and totals:
-
             ring_col, legend_col = st.columns(
-                [1.35, 1],
+                [1.6, .9],
                 gap="small",
             )
 
             with ring_col:
-
-                svg = build_sunburst_svg(
-                    classes,
-                    groups,
+                svg = comp.build_rings_svg(
+                    holdings,
                     totals,
                     colors,
-                    view,
                 )
 
                 if svg:
-
                     st.image(
-                        svg,
-                        width=305,
+                        comp.with_embedded_font(svg),
+                        width="stretch",
                     )
 
             with legend_col:
-
                 st.html(
-                    _legend_html(
-                        totals,
-                        classes,
-                        colors,
+                    comp.build_key_html(
                         view,
+                        holdings,
+                        totals,
+                        colors,
                     )
                 )
-
-            st.html(
-                '<div class="rg-next-description">'
-                + escape(VIEW_NOTES[view])
-                + '</div>'
-            )
-
-            if provider_failed:
-
-                st.caption(
-                    "Live classifications unavailable. "
-                    "Showing reference classifications "
-                    "and unverified exposures."
-                )
-
-        else:
-
-            st.caption(
-                "Complete a valid allocation "
-                "to display exposures."
-            )

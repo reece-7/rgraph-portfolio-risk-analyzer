@@ -274,11 +274,7 @@ def build_analysis_signature(inputs):
         ),
     )
 
-@st.cache_data(
-    ttl=3600,
-    max_entries=3,
-    show_spinner=False,
-)
+@st.cache_data(ttl=3600, max_entries=3, show_spinner=False)
 def get_cached_analysis(
     tickers,
     weights_items,
@@ -291,13 +287,10 @@ def get_cached_analysis(
     trading_days,
     risk_free_rate,
     benchmark_ticker,
-    _progress_callback=None,
 ):
-    weights = dict(weights_items)
-
     return analyze_portfolio(
         tickers=list(tickers),
-        weights=weights,
+        weights=dict(weights_items),
         start_date=start_date,
         end_date=end_date,
         initial_value=initial_value,
@@ -313,9 +306,7 @@ def get_cached_analysis(
             "0.10%": 0.0010,
             "0.25%": 0.0025,
         },
-        progress_callback=_progress_callback,
     )
-
 
 # =========================
 # ONE-PAGE EDITORIAL EXPERIENCE
@@ -479,6 +470,7 @@ with st.container(key="rg_analysis_zone"):
         duplicate_tickers=duplicate_tickers,
         non_positive_weight_tickers=non_positive_weight_tickers,
         benchmark_ticker=benchmark_ticker,
+        analysis_context=current_analysis_inputs,
     )
 
 # =========================
@@ -550,17 +542,15 @@ if run_button:
             )
 
         try:
+            update_analysis_status(
+                "Computing historical performance and simulations"
+            )
+
             results = get_cached_analysis(
                 tickers=tuple(valid_tickers),
-                weights_items=tuple(
-                    sorted(weights.items())
-                ),
+                weights_items=tuple(sorted(weights.items())),
                 start_date=str(start_date),
-                end_date=(
-                    str(end_date)
-                    if end_date is not None
-                    else None
-                ),
+                end_date=str(end_date) if end_date is not None else None,
                 initial_value=float(initial_value),
                 n_simulations=int(n_simulations),
                 time_horizon=int(time_horizon),
@@ -572,9 +562,6 @@ if run_button:
                 trading_days=int(trading_days),
                 risk_free_rate=float(risk_free_rate),
                 benchmark_ticker=benchmark_ticker,
-                _progress_callback=(
-                    update_analysis_status
-                ),
             )
 
 
@@ -654,6 +641,8 @@ if run_button:
                 state="complete",
                 expanded=False,
             )
+
+            st.rerun()
 
         except ValueError as error:
             show_analysis_error(
@@ -795,95 +784,150 @@ else:
         """
     )
 
+# ==========================================
+# RGRAPH — MAIN ANALYTICS NAVIGATION
+# ==========================================
 
-# =========================
-# DASHBOARD NAVIGATION
-# =========================
+DASHBOARD_SECTIONS = [
+    "Overview",
+    "Performance",
+    "Risk",
+    "Simulation",
+    "Allocation",
+    "Markets",
+    "Downloads",
+]
 
-analysis_area = st.segmented_control(
-    "Analysis area",
-    options=[
-        "Overview",
-        "Historical",
-        "Forecast",
-        "Allocation",
-        "Downloads",
-    ],
+# Clear obsolete navigation selections
+# from previous versions of the interface.
+
+if "dashboard_navigation" in st.session_state:
+
+    if (
+        st.session_state["dashboard_navigation"]
+        not in DASHBOARD_SECTIONS
+    ):
+
+        del st.session_state["dashboard_navigation"]
+
+
+# ==========================================
+# SINGLE NAVIGATION BAR
+# ==========================================
+
+dashboard_section = st.segmented_control(
+    "Portfolio analytics",
+    options=DASHBOARD_SECTIONS,
     default="Overview",
     key="dashboard_navigation",
     label_visibility="collapsed",
     width="stretch",
 )
 
-if analysis_area is None:
-    analysis_area = "Overview"
+if dashboard_section is None:
+    dashboard_section = "Overview"
 
 
-# =========================
-# HISTORICAL SUBNAVIGATION
-# =========================
-
-if analysis_area == "Historical":
-
-    dashboard_section = st.segmented_control(
-        "Historical section",
-        options=[
-            "Overview",
-            "Performance",
-            "Global Risk",
-            "Simulation",
-            "Allocation",
-            "Rebalancing",
-            "Market",
-            "Downloads",
-        ],
-        default="Performance",
-        key="rg_historical_section",
-        label_visibility="collapsed",
-        width="stretch",
-    )
-
-    if dashboard_section is None:
-        dashboard_section = "Performance"
-
-    st.caption(
-        "Historical performance, benchmark comparison "
-        "and rebalancing backtests."
-    )
-
-
-# =========================
-# FORECAST NAVIGATION
-# =========================
-
-elif analysis_area == "Forecast":
-
-    dashboard_section = "Simulation"
-
-    st.caption(
-        "Monte Carlo scenarios based on historical "
-        "return assumptions. These are simulations, "
-        "not guaranteed future outcomes."
-    )
-
-
-# =========================
-# OTHER SECTIONS
-# =========================
-
-else:
-
-    dashboard_section = analysis_area
-
-# =========================
-# CONDITIONAL RENDERING
-# =========================
+# ==========================================
+# 01 — OVERVIEW
+# ==========================================
 
 if dashboard_section == "Overview":
+
     render_overview(
-        results=results,
-        initial_value=analyzed_initial_value,
+        risk_engine=st.session_state.get("global_risk_v2"),
         setup_df=analyzed_setup_df,
+    )
+
+
+# ==========================================
+# 02 — PERFORMANCE
+# ==========================================
+
+elif dashboard_section == "Performance":
+
+    render_performance(
+        risk_engine=st.session_state.get("global_risk_v2"),
+    )
+
+
+# ==========================================
+# 03 — RISK
+# ==========================================
+
+elif dashboard_section == "Risk":
+
+    # New global risk calculations.
+    # Integration with the remaining analytics
+    # will follow the quantitative audit.
+
+    render_global_risk_v2(
+        engine=st.session_state.get("global_risk_v2"),
+        error=st.session_state.get("global_risk_v2_error"),
+        setup_df=analyzed_setup_df,
+    )
+
+
+# ==========================================
+# 04 — SIMULATION
+# ==========================================
+
+elif dashboard_section == "Simulation":
+
+    render_monte_carlo(
+        results=results,
+        fan_chart_lines=fan_chart_lines,
+        n_simulations=analyzed_n_simulations,
+        initial_value=analyzed_initial_value,
+    )
+
+
+# ==========================================
+# 05 — ALLOCATION
+# ==========================================
+
+elif dashboard_section == "Allocation":
+
+    # Portfolio optimization.
+
+    render_optimization(
+        results=results,
+        risk_parity_df=risk_parity_df,
+        current_weights=analyzed_weights,
+    )
+
+    # Rebalancing remains available as
+    # a separate analytical chapter.
+
+    render_rebalancing(
+        results=results,
+    )
+
+
+# ==========================================
+# 06 — MARKETS
+# ==========================================
+
+elif dashboard_section == "Markets":
+
+    # Existing market sensitivity analysis.
+    # Sector and cross-market intelligence
+    # will be added progressively.
+
+    render_market(
+        results=results,
+        benchmark_ticker=analyzed_benchmark_ticker,
+    )
+
+
+# ==========================================
+# 07 — DOWNLOADS
+# ==========================================
+
+elif dashboard_section == "Downloads":
+
+    render_downloads(
+        results=results,
     )
 
 

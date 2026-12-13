@@ -1,11 +1,13 @@
 import math
 
 import streamlit as st
+import altair as alt
+import pandas as pd
 
-from src.ui.charts import (
-    build_horizontal_allocation_chart,
-    build_performance_value_chart,
-)
+from src.ui.charts import apply_rgraph_chart_style
+
+from src.ui.charts import build_horizontal_allocation_chart
+from src.ui.global_risk_v2 import render_historical_wealth
 
 from src.ui.tables import (
     render_financial_table,
@@ -99,218 +101,270 @@ def render_metric_item(
     </div>
     """
 
+def render_return_drivers(risk_engine, setup_df):
+    data = risk_engine.data
+    risk = risk_engine.risk
+    holdings = list(data.portfolio_symbols)
+    initial_value = risk.metrics.initial_value
+    final_value = risk.metrics.final_value
 
-def render_overview(
-    results,
-    initial_value,
-    setup_df,
-):
-    """
-    Renders the portfolio overview dashboard.
-    """
+    weights = (
+        setup_df.set_index("Ticker")["Weight (%)"]
+        .reindex(holdings)
+        .div(100)
+    )
+    if weights.isna().any():
+        return
 
-    performance = results["performance_summary"]
+    prior_value = risk.portfolio_values.shift(1, fill_value=initial_value)
+    contribution = (
+        data.base_returns.loc[prior_value.index, holdings]
+        .mul(weights, axis="columns")
+        .mul(prior_value, axis="index")
+        .sum(axis="index")
+        .sort_values(ascending=False)
+    )
 
-    final_value = performance["Final Value"]
-    total_return = performance["Total Return"]
-    annualized_return = performance["Annualized Return"]
-    annualized_volatility = performance["Annualized Volatility"]
-    sharpe_ratio = performance["Sharpe Ratio"]
-    maximum_drawdown = performance["Maximum Drawdown"]
-    historical_var = performance["Historical VaR 95%"]
-    expected_shortfall = performance[
-        "Historical Expected Shortfall 95%"
+    if not math.isclose(
+        contribution.sum(),
+        final_value - initial_value,
+        rel_tol=1e-8,
+        abs_tol=0.01,
+    ):
+        return
+
+    if len(contribution) > 8:
+        leading = contribution.abs().nlargest(8).index
+        remaining = contribution.drop(leading).sum()
+        contribution = contribution.loc[leading].sort_values(ascending=False)
+        contribution.loc["Other holdings"] = remaining
+
+    rows = [
+        ("Initial capital", 0.0, initial_value, initial_value, "Total"),
+    ]
+    running_value = initial_value
+
+    for ticker, amount in contribution.items():
+        next_value = running_value + amount
+        category = "Gain" if amount >= 0 else "Loss"
+        rows.append((ticker, running_value, next_value, amount, category))
+        running_value = next_value
+
+    rows.append(("Final value", 0.0, final_value, final_value, "Total"))
+
+    chart_data = pd.DataFrame(
+        rows,
+        columns=["Step", "Start", "End", "Amount", "Category"],
+    )
+    chart_data["Next"] = chart_data["Step"].shift(-1)
+    chart_data["LabelY"] = chart_data[["Start", "End"]].max(axis=1)
+    chart_data["Label"] = [
+        f"{amount:,.0f}" if category == "Total" else f"{amount:+,.0f}"
+        for _, _, _, amount, category in rows
     ]
 
-    return_tone = (
-        "positive"
-        if total_return >= 0
-        else "negative"
+    currency = data.base_currency
+    base = alt.Chart(chart_data).encode(
+        x=alt.X(
+            "Step:N",
+            title=None,
+            sort=chart_data["Step"].tolist(),
+            axis=alt.Axis(labelAngle=0, labelLimit=130, labelOverlap="greedy"),
+        ),
+    )
+    value_axis = alt.Axis(format="~s")
+
+    connectors = (
+        base.transform_filter("isValid(datum.Next)")
+        .mark_rule(color="#58758B", strokeDash=[3, 3])
+        .encode(
+            x2=alt.X2(field="Next"),
+            y=alt.Y("End:Q", title=currency, axis=value_axis),
+        )
+    )
+    bars = base.mark_bar().encode(
+        y=alt.Y("Start:Q", title=currency, axis=value_axis),
+        y2=alt.Y2(field="End"),
+        color=alt.Color(
+            "Category:N",
+            scale=alt.Scale(
+                domain=["Total", "Gain", "Loss"],
+                range=["#4297BF", "#63BF9F", "#D27B91"],
+            ),
+            legend=None,
+        ),
+        tooltip=[
+            alt.Tooltip("Step:N", title="Position"),
+            alt.Tooltip("Amount:Q", title=f"Amount ({currency})", format=",.2f"),
+        ],
+    )
+    labels = base.mark_text(
+        dy=-9,
+        font="Manrope",
+        fontSize=11,
+        fontWeight=700,
+        color="#EDF5FA",
+    ).encode(
+        y=alt.Y("LabelY:Q", title=currency, axis=value_axis),
+        text="Label:N",
+        opacity=alt.condition("width >= 640", alt.value(1), alt.value(0)),
     )
 
-    sharpe_tone = (
-        "positive"
-        if sharpe_ratio >= 1
-        else "neutral"
+    render_chart_heading(
+        eyebrow="HISTORICAL ATTRIBUTION",
+        title="Return drivers",
+        description=f"Each holding’s contribution to the change in portfolio value, in {currency}.",
     )
+    chart = apply_rgraph_chart_style(
+        (connectors + bars + labels).properties(height=280)
+    )
+    st.altair_chart(chart, width="stretch", theme=None)
 
-    headline_metrics = "".join(
-        [
+def render_overview(*, risk_engine, setup_df):
+    if risk_engine is not None:
+        data = risk_engine.data
+        metrics = risk_engine.risk.metrics
+        currency = data.base_currency
+        dates = data.base_prices.index
+
+        period = f"{dates[0]:%d %b %Y} – {dates[-1]:%d %b %Y}"
+        confidence = f"{metrics.confidence_level:.0%}"
+        return_tone = "positive" if metrics.total_return >= 0 else "negative"
+
+        total_return_detail = period
+        benchmark = data.benchmark_symbol
+        benchmark_returns = risk_engine.risk.benchmark_returns
+
+        if benchmark and benchmark_returns is not None and not benchmark_returns.empty:
+            benchmark_total_return = (1 + benchmark_returns).prod() - 1
+            gap_pp = (metrics.total_return - benchmark_total_return) * 100
+
+            if math.isfinite(gap_pp):
+                total_return_detail = f"{gap_pp:+.1f} pp vs {benchmark}"
+
+        headline_metrics = "".join([
             render_metric_item(
                 label="Initial capital",
-                value=format_currency(initial_value),
+                value=f"{metrics.initial_value:,.2f} {currency}",
                 detail="Starting portfolio value",
             ),
             render_metric_item(
                 label="Final value",
-                value=format_currency(final_value),
+                value=f"{metrics.final_value:,.2f} {currency}",
                 detail="Latest historical value",
             ),
             render_metric_item(
                 label="Total return",
-                value=format_percentage(total_return),
-                detail="Full analysis period",
+                value=format_percentage(metrics.total_return),
+                detail=total_return_detail,
                 tone=return_tone,
             ),
             render_metric_item(
                 label="Sharpe ratio",
-                value=format_ratio(sharpe_ratio),
+                value=format_ratio(metrics.sharpe_ratio),
                 detail="Risk-adjusted return",
-                tone=sharpe_tone,
             ),
-        ]
-    )
+        ])
 
-    risk_metrics = "".join(
-        [
+        risk_metrics = "".join([
             render_metric_item(
                 label="Annualized return",
-                value=format_percentage(annualized_return),
-                tone=(
-                    "positive"
-                    if annualized_return >= 0
-                    else "negative"
-                ),
+                value=format_percentage(metrics.cagr),
             ),
             render_metric_item(
                 label="Annualized volatility",
-                value=format_percentage(
-                    annualized_volatility
-                ),
+                value=format_percentage(metrics.annualized_volatility),
             ),
             render_metric_item(
                 label="Maximum drawdown",
-                value=format_percentage(maximum_drawdown),
+                value=format_percentage(metrics.max_drawdown),
                 tone="negative",
             ),
             render_metric_item(
-                label="Daily VaR 95%",
-                value=format_percentage(historical_var),
-                tone="negative",
+                label=f"Historical VaR {confidence}",
+                value=format_percentage(metrics.historical_var_loss),
             ),
             render_metric_item(
-                label="Expected shortfall 95%",
-                value=format_percentage(expected_shortfall),
-                tone="negative",
+                label=f"Expected shortfall {confidence}",
+                value=format_percentage(
+                    metrics.historical_expected_shortfall_loss
+                ),
             ),
-        ]
-    )
+        ])
 
-    st.html(
-        f"""
-        <section class="rg-overview">
-
-            <div class="rg-section-heading">
-                <div>
-                    <span>PORTFOLIO SNAPSHOT</span>
-                    <h2>Overview</h2>
+        st.html(
+            f"""
+            <section class="rg-overview">
+                <div class="rg-section-heading">
+                    <div>
+                        <span>PORTFOLIO SNAPSHOT</span>
+                        <h2>Overview</h2>
+                    </div>
+                    <p>{period} · {currency}</p>
                 </div>
 
-                <p>
-                    Historical performance and risk profile of the
-                    latest completed analysis.
-                </p>
-            </div>
+                <div class="rg-overview-primary-metrics">
+                    {headline_metrics}
+                </div>
 
-            <div class="rg-overview-primary-metrics">
-                {headline_metrics}
-            </div>
+                <div class="rg-overview-risk-heading">
+                    <span>RISK PROFILE</span>
+                    <div></div>
+                </div>
 
-            <div class="rg-overview-risk-heading">
-                <span>RISK PROFILE</span>
+                <div class="rg-overview-risk-metrics">
+                    {risk_metrics}
+                </div>
+            </section>
+            """
+        )
 
-                <div></div>
-            </div>
+        render_chart_heading(
+            eyebrow="HISTORICAL WEALTH",
+            title="Portfolio value over time",
+            description=(
+                f"Portfolio and benchmark start from the same capital in {currency}."
+            ),
+        )
 
-            <div class="rg-overview-risk-metrics">
-                {risk_metrics}
-            </div>
+        render_historical_wealth(
+            engine=risk_engine,
+            initial_value=metrics.initial_value,
+            currency=currency,
+        )
 
-        </section>
-        """
-    )
+        render_return_drivers(risk_engine, setup_df)
 
-    # =========================
-    # PORTFOLIO ALLOCATION
-    # =========================
+    else:
+        st.html(
+            '<div class="rg-section-heading">'
+            '<div><span>PORTFOLIO SNAPSHOT</span><h2>Overview</h2></div>'
+            '</div>'
+        )
+        st.warning(
+            "**Historical overview unavailable**\n\n"
+            "Open Risk for details about the latest analysis."
+        )
 
     render_chart_heading(
         eyebrow="CURRENT COMPOSITION",
         title="Portfolio allocation",
-        description=(
-            "Capital distribution across the assets "
-            "included in the latest completed analysis."
-        ),
+        description="Weights used in the latest completed analysis.",
     )
 
-    allocation_df = (
-        setup_df[
-            [
-                "Ticker",
-                "Weight (%)",
-            ]
-        ]
-        .set_index("Ticker")
+    allocation_df = setup_df[["Ticker", "Weight (%)"]].set_index("Ticker")
+
+    allocation_chart = build_horizontal_allocation_chart(
+        allocation_data=allocation_df,
+        value_column="Weight (%)",
     )
 
-    allocation_chart = (
-        build_horizontal_allocation_chart(
-            allocation_data=allocation_df,
-            value_column="Weight (%)",
-        )
-    )
+    st.altair_chart(allocation_chart, width="stretch", theme=None)
 
-    st.altair_chart(
-        allocation_chart,
-        width="stretch",
-        theme=None,
-    )
-
-    with st.expander(
-        "View allocation data"
-    ):
+    with st.expander("View allocation data"):
         render_financial_table(
             allocation_df,
             index_label="Ticker",
-            percentage_point_columns=[
-                "Weight (%)",
-            ],
+            percentage_point_columns=["Weight (%)"],
             key="overview_allocation_table",
         )
-
-    # =========================
-    # PORTFOLIO VALUE
-    # =========================
-
-    render_chart_heading(
-        eyebrow="HISTORICAL WEALTH",
-        title="Portfolio value over time",
-        description=(
-            "Evolution of the invested capital across "
-            "the selected historical analysis period."
-        ),
-    )
-
-    portfolio_values = results[
-        "portfolio_values"
-    ]
-
-    if hasattr(
-        portfolio_values,
-        "columns",
-    ):
-        portfolio_values = (
-            portfolio_values.iloc[:, 0]
-        )
-
-    portfolio_value_chart = (
-        build_performance_value_chart(
-            portfolio_values
-        )
-    )
-
-    st.altair_chart(
-        portfolio_value_chart,
-        width="stretch",
-        theme=None,
-    )

@@ -2062,11 +2062,14 @@ def build_daily_returns_chart(
             x=alt.X(
                 "Date:T",
                 title=None,
+                scale=alt.Scale(nice=False, padding=4),
                 axis=alt.Axis(
                     format="%b %Y",
                     labelAngle=0,
+                    tickCount=8,
                 ),
             ),
+
             y=alt.Y(
                 "Daily Return:Q",
                 title="Daily return",

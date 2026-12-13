@@ -625,33 +625,23 @@ def enable_scroll_story():
                 ) !important;
         }
 
-        /* Smooth scroll-controlled reveal */
+        /* Portfolio setup entrance */
 
-        @keyframes rgSetupReveal {
-            from {
-                opacity: 0;
-                transform: translateY(42px);
-                filter: blur(5px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-                filter: blur(0);
-            }
+        body.rg-story-enabled .st-key-rg_analysis_zone {
+            opacity: 0;
+            transform: translateY(24px);
+            filter: blur(2px);
+            transition: none;
         }
 
-        @supports (animation-timeline: view()) {
-
-            body.rg-story-enabled
-            .st-key-rg_analysis_zone,
-
-            body.rg-story-enabled
-            .st-key-rg_analysis_zone.rg-revealed {
-                animation: rgSetupReveal linear both;
-                animation-timeline: view(block);
-                animation-range: entry 0% entry 65%;
-            }
+        body.rg-story-enabled .st-key-rg_analysis_zone.rg-revealed {
+            opacity: 1;
+            transform: translateY(0);
+            filter: blur(0);
+            transition:
+                opacity 550ms ease 100ms,
+                transform 720ms cubic-bezier(.22, 1, .36, 1) 100ms,
+                filter 500ms ease 100ms;
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -858,28 +848,25 @@ def enable_scroll_story():
             // Reveal the actual analysis section
             // when the user scrolls into it.
 
+            let analysisInView = false;
+
             function revealAnalysis() {
                 const analysis = document.querySelector(
                     ".st-key-rg_analysis_zone"
                 );
 
-                if (
-                    !analysis ||
-                    analysis.classList.contains("rg-revealed")
-                ) {
-                    return;
+                if (!analysis) return;
+
+                const top = analysis.getBoundingClientRect().top;
+                const viewportHeight = window.innerHeight;
+
+                if (top < viewportHeight * 0.78) {
+                    analysisInView = true;
+                } else if (top > viewportHeight + 40) {
+                    analysisInView = false;
                 }
 
-                const rect =
-                    analysis.getBoundingClientRect();
-
-                if (
-                    rect.top < window.innerHeight * 0.85
-                ) {
-                    analysis.classList.add(
-                        "rg-revealed"
-                    );
-                }
+                analysis.classList.toggle("rg-revealed", analysisInView);
             }
 
             document.addEventListener(

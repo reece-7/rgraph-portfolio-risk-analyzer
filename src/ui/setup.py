@@ -100,36 +100,6 @@ SETUP_ATMOSPHERE_CSS = """
         ) !important;
 }
 
-/* Reveal the portfolio area during scrolling */
-
-@keyframes rgThirdChapterIn {
-    from {
-        opacity: 0;
-        transform: translateY(48px);
-        filter: blur(9px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-        filter: blur(0);
-    }
-}
-
-@supports (animation-timeline: view()) {
-
-    .st-key-rg_analysis_zone,
-    body.rg-story-enabled
-    .st-key-rg_analysis_zone {
-
-        animation: rgThirdChapterIn linear both !important;
-        animation-timeline: view(block) !important;
-        animation-range:
-            entry 0%
-            entry 22% !important;
-    }
-}
-
 @media (prefers-reduced-motion: reduce) {
 
     .st-key-rg_analysis_zone {
@@ -178,14 +148,10 @@ def render_portfolio_setup(
     duplicate_tickers,
     non_positive_weight_tickers,
     benchmark_ticker,
+    analysis_context=None,
 ):
-    """
-    Render Portfolio Setup and return
-    the Analyze portfolio button state.
-    """
-
     valid_weight = (
-        abs(weight_sum - 1.0) <= 0.0001
+        abs(weight_sum - 1.0) <= .0001
     )
 
     configuration_is_valid = (
@@ -196,28 +162,37 @@ def render_portfolio_setup(
         and bool(benchmark_ticker)
     )
 
-    # ==================================
-    # ATMOSPHERE
-    # ==================================
-
     st.html(
         SETUP_ATMOSPHERE_CSS
     )
 
-    # ==================================
-    # TWO-COLUMN VISUAL LAYOUT
-    # ==================================
+    st.html(
+        """
+        <style>
+        .rg-setup-note {
+            margin: 0;
+            padding: 10px 0;
+            max-width: 58ch;
+
+            font-family: "Manrope", sans-serif !important;
+            font-size: .78rem;
+            font-weight: 400;
+            line-height: 1.65;
+            letter-spacing: .005em;
+
+            color: #91A7B9;
+        }
+        </style>
+        """
+    )
 
     render_portfolio_composition(
         portfolio_inputs=portfolio_inputs,
         configuration_is_valid=configuration_is_valid,
         weight_sum=weight_sum,
         benchmark_ticker=benchmark_ticker,
+        analysis_context=analysis_context,
     )
-
-    # ==================================
-    # VALIDATION
-    # ==================================
 
     issues = []
 
@@ -246,20 +221,8 @@ def render_portfolio_setup(
             "Enter a benchmark ticker."
         )
 
-    if issues:
-
-        for issue in issues:
-            st.caption(issue)
-
-    else:
-        st.caption(
-            "Allocation validated. "
-            "Ready for portfolio analysis."
-        )
-
-    # ==================================
-    # ANALYSIS ACTION
-    # ==================================
+    for issue in issues:
+        st.error(issue)
 
     note_col, action_col = st.columns(
         [3, 1],
@@ -267,16 +230,14 @@ def render_portfolio_setup(
     )
 
     with note_col:
-
-        st.caption(
-            "Historical results and forecast scenarios "
-            "are calculated only after analysis. "
-            "Instrument classifications may be "
-            "incomplete until verified."
+        st.html(
+            '<p class="rg-setup-note">'
+            'Weights reflect allocation. '
+            'Returns follow the selected historical period.'
+            '</p>'
         )
 
     with action_col:
-
         run_button = st.button(
             "Analyze portfolio",
             key="run_portfolio_analysis",
