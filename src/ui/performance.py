@@ -1,15 +1,13 @@
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 from src.ui.charts import (
+    apply_rgraph_chart_style,
     build_daily_returns_chart,
     build_drawdown_chart,
-    build_performance_value_chart,
 )
-
-from src.ui.tables import (
-    render_financial_table,
-)
+from src.ui.tables import render_financial_table
 
 def to_series(data, name):
     """
@@ -138,243 +136,325 @@ def build_performance_reading(
     return f"{sharpe_text} {drawdown_text}"
 
 
-def render_performance(results):
-    """
-    Renders historical performance, portfolio value,
-    daily returns, and drawdown analysis.
-    """
+def build_monthly_calendar(returns):
+    growth = 1 + returns
+    monthly = growth.groupby(returns.index.to_period("M")).prod() - 1
+    yearly = growth.groupby(returns.index.year).prod() - 1
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    periods = [*months, "Year"]
 
-    performance = results["performance_summary"]
+    chart_data = pd.concat(
+        [
+            pd.DataFrame({
+                "Year": monthly.index.year.astype(str),
+                "Period": [months[month - 1] for month in monthly.index.month],
+                "Return": monthly.to_numpy(),
+            }),
+            pd.DataFrame({
+                "Year": yearly.index.astype(str),
+                "Period": "Year",
+                "Return": yearly.to_numpy(),
+            }),
+        ],
+        ignore_index=True,
+    )
+    chart_data["Label"] = chart_data["Return"].map(lambda value: f"{value:+.1%}")
+    limit = max(0.01, float(monthly.abs().max()))
 
-    portfolio_values = to_series(
-        results["portfolio_values"],
-        "Portfolio Value",
+    base = alt.Chart(chart_data).encode(
+        x=alt.X(
+            "Period:O",
+            title=None,
+            sort=periods,
+            scale=alt.Scale(domain=periods, paddingInner=0.07),
+            axis=alt.Axis(orient="top", labelAngle=0, domain=False, ticks=False),
+        ),
+        y=alt.Y(
+            "Year:O",
+            title=None,
+            sort="descending",
+            axis=alt.Axis(domain=False, ticks=False),
+        ),
+        tooltip=[
+            alt.Tooltip("Year:O"),
+            alt.Tooltip("Period:O"),
+            alt.Tooltip("Return:Q", format="+.2%"),
+        ],
+    )
+    cells = base.mark_rect(cornerRadius=3).encode(
+        color=alt.condition(
+            alt.datum.Period == "Year",
+            alt.value("#263C50"),
+            alt.Color(
+                "Return:Q",
+                scale=alt.Scale(
+                    domain=[-limit, 0, limit],
+                    range=["#8E3E56", "#142637", "#266C5B"],
+                ),
+                legend=None,
+            ),
+        ),
+    )
+    labels = base.mark_text(
+        font="Manrope", fontSize=11, fontWeight=700, color="#EDF5FA",
+    ).encode(
+        text="Label:N",
+        opacity=alt.condition("width >= 580", alt.value(1), alt.value(0)),
     )
 
-    portfolio_returns = to_series(
-        results["portfolio_returns"],
-        "Daily Return",
+    return apply_rgraph_chart_style(
+        (cells + labels).properties(height=alt.Step(34))
     )
 
-    drawdowns = (
-        portfolio_values
-        / portfolio_values.cummax()
-        - 1
+
+def build_drawdown_episodes(drawdowns):
+    at_high = drawdowns.ge(0.0)
+    high_dates = drawdowns.index[at_high]
+    groups = drawdowns.loc[~at_high].groupby(at_high.cumsum())
+
+    episodes = []
+    for group_number, episode in groups:
+        peak = high_dates[group_number - 1]
+        recovery = (
+            high_dates[group_number]
+            if group_number < len(high_dates)
+            else None
+        )
+        end = recovery if recovery is not None else drawdowns.index[-1]
+        episodes.append({
+            "Peak": peak,
+            "Trough": episode.idxmin(),
+            "Drawdown": episode.min(),
+            "Recovery": recovery if recovery is not None else "Ongoing",
+            "Calendar days": (end - peak).days,
+        })
+
+    return episodes
+
+
+def render_rolling_benchmark_gap(risk_engine):
+    risk = risk_engine.risk
+    data = risk_engine.data
+    if risk.benchmark_returns is None:
+        return
+
+    returns = pd.DataFrame({
+        "Portfolio": risk.portfolio_returns,
+        "Benchmark": risk.benchmark_returns,
+    }).dropna()
+    if returns.empty:
+        return
+
+    initial = pd.DataFrame(
+        1.0,
+        index=data.base_prices.index[:1],
+        columns=returns.columns,
     )
+    growth = pd.concat([initial, (1 + returns).cumprod()])
+    dates = growth.index
 
-    drawdowns.name = "Drawdown"
+    # Start each window at the last shared observation on or before its anniversary.
+    starts = dates.get_indexer(dates - pd.DateOffset(years=1), method="pad")
+    valid = starts >= 0
+    if valid.sum() < 2:
+        return
 
-    best_day = portfolio_returns.max()
-    worst_day = portfolio_returns.min()
+    current = growth.iloc[valid]
+    starting = growth.iloc[starts[valid]].set_axis(current.index)
+    trailing = current.div(starting).sub(1)
+    trailing["Gap"] = (trailing["Portfolio"] - trailing["Benchmark"]) * 100
+    chart_data = trailing.rename_axis("Date").reset_index()
 
-    positive_day_ratio = (
-        portfolio_returns.gt(0).mean()
+    history = alt.Chart(chart_data).encode(
+        x=alt.X(
+            "Date:T",
+            title=None,
+            axis=alt.Axis(format="%b %Y", labelAngle=0, tickCount=8),
+        ),
+        y=alt.Y(
+            "Gap:Q",
+            title="Return gap (pp)",
+            scale=alt.Scale(zero=True),
+        ),
     )
+    area = history.mark_area(color="#35C7FF", opacity=0.10)
+    line = history.mark_line(color="#63CBEA", strokeWidth=2).encode(
+        tooltip=[
+            alt.Tooltip("Date:T", format="%d %b %Y"),
+            alt.Tooltip("Portfolio:Q", title="Portfolio", format="+.2%"),
+            alt.Tooltip(
+                "Benchmark:Q",
+                title=data.benchmark_symbol or "Benchmark",
+                format="+.2%",
+            ),
+            alt.Tooltip("Gap:Q", title="Return gap (pp)", format="+.2f"),
+        ],
+    )
+    zero = alt.Chart(pd.DataFrame({"Zero": [0]})).mark_rule(
+        color="#8199AB", opacity=0.7,
+    ).encode(y="Zero:Q")
 
+    render_chart_heading(
+        eyebrow="RELATIVE PERFORMANCE",
+        title="Rolling 12-month return gap",
+        description=(
+            "Portfolio return minus benchmark return over the preceding "
+            f"12 months, measured in {data.base_currency}."
+        ),
+    )
+    chart = apply_rgraph_chart_style((area + zero + line).properties(height=270))
+    st.altair_chart(chart, width="stretch", theme=None)
+
+
+def render_performance(*, risk_engine):
+    if risk_engine is None:
+        st.warning(
+            "**Historical performance unavailable**\n\n"
+            "Open Risk for details about the latest analysis."
+        )
+        return
+
+    risk = risk_engine.risk
+    data = risk_engine.data
+    currency = data.base_currency
+    returns = to_series(risk.portfolio_returns, "Daily Return")
+    drawdowns = pd.concat([
+        pd.Series(0.0, index=data.base_prices.index[:1]),
+        risk.drawdowns,
+    ])
+
+    best_day = returns.max()
+    worst_day = returns.min()
     current_drawdown = drawdowns.iloc[-1]
 
-    sharpe_ratio = performance["Sharpe Ratio"]
-    maximum_drawdown = performance["Maximum Drawdown"]
+    metric_strip = "".join([
+        render_performance_metric(
+            "Best day",
+            format_percentage(best_day),
+            "Highest daily return",
+            tone="positive" if best_day > 0 else "neutral",
+        ),
+        render_performance_metric(
+            "Worst day",
+            format_percentage(worst_day),
+            "Lowest daily return",
+            tone="negative" if worst_day < 0 else "neutral",
+        ),
+        render_performance_metric(
+            "Positive days",
+            format_percentage(returns.gt(0).mean()),
+            "Share of profitable sessions",
+        ),
+        render_performance_metric(
+            "Current drawdown",
+            format_percentage(current_drawdown),
+            "Distance from latest peak",
+            tone="negative" if current_drawdown < 0 else "neutral",
+        ),
+    ])
 
-    metric_strip = "".join(
-        [
-            render_performance_metric(
-                label="Best day",
-                value=format_percentage(best_day),
-                detail="Highest daily return",
-                tone="positive",
-            ),
-            render_performance_metric(
-                label="Worst day",
-                value=format_percentage(worst_day),
-                detail="Lowest daily return",
-                tone="negative",
-            ),
-            render_performance_metric(
-                label="Positive days",
-                value=format_percentage(
-                    positive_day_ratio
-                ),
-                detail="Share of profitable sessions",
-            ),
-            render_performance_metric(
-                label="Current drawdown",
-                value=format_percentage(
-                    current_drawdown
-                ),
-                detail="Distance from latest peak",
-                tone=(
-                    "negative"
-                    if current_drawdown < 0
-                    else "positive"
-                ),
-            ),
-        ]
-    )
-
-    performance_reading = build_performance_reading(
-        sharpe_ratio=sharpe_ratio,
-        maximum_drawdown=maximum_drawdown,
-    )
+    if pd.notna(risk.metrics.sharpe_ratio):
+        reading = build_performance_reading(
+            sharpe_ratio=risk.metrics.sharpe_ratio,
+            maximum_drawdown=risk.metrics.max_drawdown,
+        )
+    else:
+        reading = f"The deepest historical drawdown was {risk.metrics.max_drawdown:.2%}."
 
     st.html(
         f"""
         <section class="rg-performance">
-
             <div class="rg-section-heading">
                 <div>
                     <span>HISTORICAL ANALYSIS</span>
                     <h2>Performance</h2>
                 </div>
-
                 <p>
                     Growth, daily variation and downside behaviour
                     across the selected historical period.
                 </p>
             </div>
-
-            <div class="rg-performance-strip">
-                {metric_strip}
-            </div>
-
+            <div class="rg-performance-strip">{metric_strip}</div>
             <div class="rg-performance-reading">
                 <span>PERFORMANCE READING</span>
-
-                <p>
-                    {performance_reading}
-                </p>
+                <p>{reading}</p>
             </div>
-
         </section>
         """
     )
 
-    # =========================
-    # COMPLETE SUMMARY
-    # =========================
-
     render_chart_heading(
-        eyebrow="COMPLETE DATASET",
-        title="Performance summary",
+        eyebrow="RETURN CALENDAR",
+        title="Monthly and yearly returns",
         description=(
-            "Complete return and risk metrics generated "
-            "by the analytics engine."
+            f"Compounded returns in {currency}. "
+            "The first and last periods may be partial."
         ),
     )
+    st.altair_chart(build_monthly_calendar(returns), width="stretch", theme=None)
 
-    performance_summary = pd.DataFrame(
-        [performance],
-        index=["Custom Portfolio"],
-    )
-
-    render_financial_table(
-        performance_summary,
-        index_label="Portfolio",
-        percent_columns=[
-            "Total Return",
-            "Annualized Return",
-            "Annualized Volatility",
-            "Maximum Drawdown",
-            "Historical VaR 95%",
-            "Historical Expected Shortfall 95%",
-        ],
-        currency_columns=[
-            "Initial Value",
-            "Final Value",
-        ],
-        ratio_columns=[
-            "Sharpe Ratio",
-        ],
-        key="performance_summary_table",
-    )
-
-    # =========================
-    # PORTFOLIO VALUE
-    # =========================
-
-    render_chart_heading(
-        eyebrow="WEALTH PATH",
-        title="Portfolio value over time",
-        description=(
-            "Historical evolution of the original "
-            "capital after daily compounding."
-        ),
-    )
-
-    portfolio_value_chart = (
-        build_performance_value_chart(
-            portfolio_values
-        )
-    )
-
-    st.altair_chart(
-        portfolio_value_chart,
-        width="stretch",
-        theme=None,
-    )
-
-    # =========================
-    # DRAWDOWN
-    # =========================
+    render_rolling_benchmark_gap(risk_engine)
 
     render_chart_heading(
         eyebrow="DOWNSIDE",
-        title="Drawdown from historical peak",
-        description=(
-            "Percentage decline from the previous "
-            "highest portfolio value."
-        ),
+        title="Drawdown and recovery",
+        description="How far the portfolio fell below its previous high.",
     )
+    st.altair_chart(build_drawdown_chart(drawdowns), width="stretch", theme=None)
 
-    drawdown_chart = (
-        build_drawdown_chart(
-            drawdowns
-        )
-    )
-
-    st.altair_chart(
-        drawdown_chart,
-        width="stretch",
-        theme=None,
-    )
-
-    # =========================
-    # DAILY RETURNS
-    # =========================
+    episodes = build_drawdown_episodes(drawdowns)
+    if episodes:
+        with st.expander("View deepest drawdowns"):
+            render_financial_table(
+                pd.DataFrame(episodes).nsmallest(6, "Drawdown"),
+                percent_columns=["Drawdown"],
+                integer_columns=["Calendar days"],
+                hide_index=True,
+                key="performance_drawdown_episodes",
+            )
 
     render_chart_heading(
         eyebrow="DAILY VARIATION",
         title="Daily portfolio returns",
-        description=(
-            "Day-to-day percentage changes in "
-            "the historical portfolio value."
-        ),
+        description=f"Changes between consecutive observations in {currency}.",
     )
+    st.html("""
+        <style>
+        .st-key-performance_session_window button {
+            background: transparent !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            color: #A9BBC9;
+        }
+        .st-key-performance_session_window button[aria-pressed="true"] {
+            color: #35C7FF;
+            box-shadow: inset 0 -1px 0 #35C7FF !important;
+        }
+        .st-key-performance_session_window button:focus-visible {
+            outline: 2px solid #35C7FF;
+            outline-offset: 2px;
+        }
+        </style>
+    """)
+    window_key = "performance_session_window"
+    if st.session_state.get(window_key) is None:
+        st.session_state[window_key] = "1Y"
 
-    daily_returns_chart = (
-        build_daily_returns_chart(
-            portfolio_returns
-        )
+    window = st.segmented_control(
+        "Session return period",
+        ["3M", "1Y", "All"],
+        key=window_key,
+        label_visibility="collapsed",
     )
+    months = {"3M": 3, "1Y": 12}.get(window)
+    visible_returns = returns
+    if months is not None:
+        start = returns.index[-1] - pd.DateOffset(months=months)
+        visible_returns = returns.loc[start:]
 
     st.altair_chart(
-        daily_returns_chart,
+        build_daily_returns_chart(visible_returns),
         width="stretch",
         theme=None,
     )
-
-    with st.expander("How to interpret performance analysis"):
-        st.write(
-            """
-            Portfolio value shows how the initial investment evolved
-            over the selected historical period.
-
-            Drawdown measures the percentage decline from the
-            portfolio's previous historical peak. A drawdown of -20%
-            means the portfolio was worth 20% less than its prior peak.
-
-            Daily returns show short-term variability. Large positive
-            and negative observations indicate periods of elevated
-            market volatility.
-            """
-        )

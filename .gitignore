@@ -1,6 +1,29 @@
+
+# Python virtual environments
 .venv/
+venv/
+
+# Python cache
 __pycache__/
-.ipynb_checkpoints/
 *.pyc
-.DS_Store
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Editor settings
 .vscode/
+
+# Operating system files
+.DS_Store
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Private keys
+*.pem
+*.key
+
+# Test and coverage files
+.coverage

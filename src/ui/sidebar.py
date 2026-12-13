@@ -70,6 +70,24 @@ def render_sidebar():
             step=1_000.0,
         )
 
+
+        base_currency = st.selectbox(
+            "Portfolio currency",
+            options=[
+                "EUR",
+                "USD",
+                "GBP",
+                "CHF",
+                "JPY",
+            ],
+            index=0,
+            help=(
+                "Reporting currency for the new "
+                "Global Risk analytics."
+            ),
+        )
+
+
         start_date = st.date_input(
             "Start date",
             value=pd.to_datetime("2018-01-01"),
@@ -98,7 +116,7 @@ def render_sidebar():
 
         else:
             end_date = None
-            
+
         benchmark_ticker = st.text_input(
             "Benchmark ticker",
             value="SPY",
@@ -371,4 +389,5 @@ def render_sidebar():
         "trading_days": int(trading_days),
         "tickers": tickers,
         "weights_percent": weights_percent,
+        "base_currency": base_currency,
     }

@@ -283,24 +283,95 @@ def apply_global_styles():
            ALERTS AND EXPANDERS
         ========================= */
 
-        div[data-testid="stAlert"] {
-            margin: 0.75rem 0;
-            border: none;
-            border-top: 1px solid rgba(40, 67, 94, 0.72);
-            border-bottom: 1px solid rgba(40, 67, 94, 0.72);
+        [data-testid="stMain"] [data-testid="stAlert"] {
+            margin: .55rem 0;
+            border: 0;
+            background: transparent;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"] {
+            --rg-notice-accent: #35C7FF;
+            padding: .8rem 1rem !important;
+            background: #0F1D2E !important;
+            border: 1px solid #1D3146 !important;
+            border-left: 2px solid var(--rg-notice-accent) !important;
+            border-radius: 8px !important;
+            color: #EAF2F8 !important;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"]:has(
+            [data-testid="stAlertContentWarning"]
+        ) {
+            --rg-notice-accent: #E6B96D;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"]:has(
+            [data-testid="stAlertContentError"]
+        ) {
+            --rg-notice-accent: #FB7185;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"]:has(
+            [data-testid="stAlertContentSuccess"]
+        ) {
+            --rg-notice-accent: #34D399;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"] p,
+        [data-testid="stMain"] .rg-notice-detail {
+            font-family: "Manrope", "Segoe UI", sans-serif !important;
+            color: #C6D5E0;
+            font-size: .84rem;
+            line-height: 1.55;
+            overflow-wrap: anywhere;
+        }
+
+        [data-testid="stMain"] [data-testid="stAlertContainer"] strong {
+            color: #F2F7FB;
+            font-weight: 700;
+        }
+
+        [data-testid="stMain"] [data-testid="stExpander"] > details {
+            border: 1px solid transparent;
             border-radius: 0;
-            background: rgba(15, 29, 46, 0.34);
+            background: transparent;
             box-shadow: none;
         }
 
-        details {
-            background: rgba(15, 29, 46, 0.7);
-            border: 1px solid var(--rg-border);
-            border-radius: 12px;
+        [data-testid="stMain"] [data-testid="stExpander"] > details > summary {
+            width: fit-content;
+            max-width: 100%;
+            min-height: 2rem;
+            padding: .2rem .15rem;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+            color: #A9C0D2;
         }
 
-        details:hover {
-            border-color: var(--rg-border-light);
+        [data-testid="stMain"] [data-testid="stExpander"] > details > summary p {
+            margin: 0;
+            font-family: "Manrope", "Segoe UI", sans-serif !important;
+            color: inherit;
+            font-size: .84rem;
+            font-weight: 650;
+            line-height: 1.45;
+        }
+
+        [data-testid="stMain"] [data-testid="stExpander"] > details > summary:hover,
+        [data-testid="stMain"] [data-testid="stExpander"] > details[open] > summary {
+            background: transparent;
+            color: #35C7FF;
+        }
+
+        [data-testid="stMain"] [data-testid="stExpander"] > details > summary:hover p {
+            text-decoration: underline;
+            text-underline-offset: .22em;
+        }
+
+        [data-testid="stMain"] [data-testid="stExpander"] > details > summary:focus-visible {
+            outline: 2px solid #35C7FF;
+            outline-offset: 2px;
         }
 
         /* =========================
